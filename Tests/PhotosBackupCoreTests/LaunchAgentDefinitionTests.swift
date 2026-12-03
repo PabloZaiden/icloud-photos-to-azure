@@ -23,6 +23,16 @@ final class LaunchAgentDefinitionTests: XCTestCase {
         XCTAssertEqual(controller.status, "loaded")
     }
 
+    func testOptionalRunAtLoadKeepsDailySchedule() throws {
+        let plist = try LaunchAgentDefinition.propertyList(label: "com.example.photos",
+            executable: URL(fileURLWithPath: "/tmp/photo-backup"),
+            config: URL(fileURLWithPath: "/tmp/config.json"), hour: 2,
+            log: URL(fileURLWithPath: "/tmp/backup.log"), runAtLoad: true)
+        XCTAssertEqual(plist["RunAtLoad"] as? Bool, true)
+        XCTAssertEqual(plist["StartCalendarInterval"] as? [String: Int], ["Hour": 2, "Minute": 0])
+        XCTAssertEqual(plist["KeepAlive"] as? Bool, false)
+    }
+
     func testUninstallVerifiesBootoutAndKeepsPlistWhenJobRemainsLoaded() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("launchagent-uninstall-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
