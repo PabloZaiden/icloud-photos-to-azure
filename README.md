@@ -26,7 +26,7 @@ curl -fL https://github.com/PabloZaiden/icloud-photos-to-azure/releases/latest/d
 chmod 755 ~/.local/bin/photo-backup
 ```
 
-Self-signed releases are not notarized and do not satisfy Gatekeeper's trusted-developer check; macOS may ask you to approve the downloaded executable. Publishing a GitHub release starts `.github/workflows/release-macos.yml`. It builds and tests on an arm64 macOS runner, signs and verifies the standalone binary, and attaches only `photo-backup-macos-arm64`. The workflow needs repository Actions secrets `PHOTOS_BACKUP_SIGNING_IDENTITY_P12_BASE64` and `PHOTOS_BACKUP_SIGNING_P12_PASSWORD`; the signing key is not stored in git. GitHub secrets are available to trusted repository workflows, not pull requests from forks. Do not print or commit the P12 or password.
+Self-signed releases are not notarized and do not satisfy Gatekeeper's trusted-developer check; macOS may ask you to approve the downloaded executable. Publishing a GitHub release starts `.github/workflows/release-macos.yml`. It builds and tests on an arm64 macOS runner, signs and verifies the standalone binary, and attaches only `photo-backup-macos-arm64`. The workflow needs repository Actions secrets `PHOTOS_BACKUP_LOCAL_SIGNING_P12_BASE64` and `PHOTOS_BACKUP_LOCAL_SIGNING_P12_PASSWORD`; the signing key is not stored in git. GitHub secrets are available to trusted repository workflows, not pull requests from forks. Do not print or commit the P12 or password.
 
 ## Run
 
@@ -98,7 +98,7 @@ photo-backup service status
 photo-backup service uninstall
 ```
 
-`install` first requests Photos access if needed, checks the system library through PhotoKit and runs `doctor`'s Azure probe. It checks that the current user can write the LaunchAgents directory, then installs and loads the job only if preflight succeeds. The job is restricted to the logged-in user's Aqua (GUI) session so Photos uses that user's granted privacy permission. It runs daily at 2:00 AM local time while the user is logged in; installation does not start a sync immediately. launchd may run a missed calendar event after wake. Uninstalling removes only the LaunchAgent plist and preserves the local configuration and all Azure blobs.
+`install` requests Photos access and runs the Azure probe from the same LaunchAgent that performs the daily sync. Approve the Photos prompt if macOS asks. It installs and loads the daily schedule only if preflight succeeds; if preflight fails, the prior service configuration is restored. The job is restricted to the logged-in user's Aqua (GUI) session so Photos uses that user's granted privacy permission. It runs daily at 2:00 AM local time while the user is logged in; installation does not start a sync immediately. launchd may run a missed calendar event after wake. Uninstalling removes only the LaunchAgent plist and preserves the local configuration and all Azure blobs.
 
 ## Tests
 

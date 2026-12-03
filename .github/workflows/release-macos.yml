@@ -23,8 +23,8 @@ jobs:
 
       - name: Import signing identity
         env:
-          SIGNING_CERTIFICATE_BASE64: ${{ secrets.PHOTOS_BACKUP_SIGNING_IDENTITY_P12_BASE64 }}
-          PHOTOS_BACKUP_SIGNING_P12_PASSWORD: ${{ secrets.PHOTOS_BACKUP_SIGNING_P12_PASSWORD }}
+          SIGNING_CERTIFICATE_BASE64: ${{ secrets.PHOTOS_BACKUP_LOCAL_SIGNING_P12_BASE64 }}
+          PHOTOS_BACKUP_SIGNING_P12_PASSWORD: ${{ secrets.PHOTOS_BACKUP_LOCAL_SIGNING_P12_PASSWORD }}
         run: |
           set -euo pipefail
           if [[ -z "${SIGNING_CERTIFICATE_BASE64:-}" || -z "${PHOTOS_BACKUP_SIGNING_P12_PASSWORD:-}" ]]; then
@@ -53,10 +53,10 @@ jobs:
           security list-keychains -d user -s "$KEYCHAIN_PATH" >/dev/null
 
           # Self-signed certificates can be omitted by `find-identity`; select the imported certificate directly.
-          SIGNING_IDENTITY="$(security find-certificate -a -c "Photos Backup Release Signing" -Z "$KEYCHAIN_PATH" \
+          SIGNING_IDENTITY="$(security find-certificate -a -c "Photos Backup Local Signing" -Z "$KEYCHAIN_PATH" \
             | awk '/^SHA-1 hash:/ && !found { print $3; found=1 }')"
           if [[ -z "$SIGNING_IDENTITY" ]]; then
-            echo "Expected Photos Backup Release Signing certificate was not found" >&2
+            echo "Expected local signing certificate was not found" >&2
             security find-certificate -a -Z "$KEYCHAIN_PATH" >&2 || true
             exit 1
           fi
@@ -75,7 +75,7 @@ jobs:
           codesign --verify --strict --verbose=2 "$BINARY"
           codesign -dv --verbose=4 "$BINARY" > "$SIGNATURE_INFO" 2>&1
           codesign -d -r - "$BINARY" > "$REQUIREMENT_INFO" 2>&1
-          grep -Fq "Authority=Photos Backup Release Signing" "$SIGNATURE_INFO"
+          grep -Fq "Authority=Photos Backup Local Signing" "$SIGNATURE_INFO"
           grep -Fq 'identifier "com.photosbackup.cli"' "$REQUIREMENT_INFO"
           if grep -qi 'cdhash' "$REQUIREMENT_INFO"; then
             echo "The binary has a build-specific designated requirement" >&2
