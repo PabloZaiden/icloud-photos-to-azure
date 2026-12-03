@@ -15,6 +15,7 @@ struct PhotosBackupCommand {
             case "config": try configure(args)
             case "authorize": try await authorize()
             case "doctor": try await doctor(configURL: args.configURL)
+            case "__service-preflight": try await servicePreflight(args)
             case "sync": try await sync(args)
             case "service": try await service(args)
             default: throw BackupError.invalidArgument("unknown command; run photo-backup help")
@@ -146,8 +147,6 @@ struct PhotosBackupCommand {
         case "install":
             try requirePhotoLibraryMetadata()
             let config = try AppConfiguration.load(from: args.configURL)
-            try await authorize()
-            try await doctor(configURL: args.configURL)
             try preflightLaunchAgentDirectory()
             let manager = LaunchAgent(config: config, configURL: args.configURL,
                                       executable: currentExecutableURL(),
@@ -156,6 +155,20 @@ struct PhotosBackupCommand {
             print("LaunchAgent installed and loaded for the current user. It runs daily at hour \(config.dailyHour) in the Mac's local time zone.")
         case "uninstall": try controller.uninstall(); print("LaunchAgent unloaded and removed; backups and configuration were kept.")
         default: print("LaunchAgent \(controller.status)")
+        }
+    }
+
+    private static func servicePreflight(_ args: Arguments) async throws {
+        guard args.positionals.count == 1 else { throw BackupError.invalidArgument("missing preflight result path") }
+        let result = URL(fileURLWithPath: args.positionals[0])
+        do {
+            try await authorize()
+            try await doctor(configURL: args.configURL)
+            try Data("ok".utf8).write(to: result, options: .atomic)
+        } catch {
+            let message = (error as? BackupError)?.description ?? "Service preflight failed"
+            try? Data(message.utf8).write(to: result, options: .atomic)
+            throw error
         }
     }
 
@@ -271,16 +284,55 @@ private struct LaunchAgent {
         try FileManager.default.createDirectory(at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let logURL = config.resolve(config.logPath)
         try FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try controller.unloadForReplacement()
         let dict = try LaunchAgentDefinition.propertyList(label: label, executable: executable, config: configURL,
                                                           hour: config.dailyHour, log: logURL)
-        let data = try PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)
-        try data.write(to: plistURL, options: .atomic); try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: plistURL.path)
+        let previous = try? Data(contentsOf: plistURL)
+        let wasLoaded = controller.isLoaded
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("photos-backup-preflight-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let result = temporary.appendingPathComponent("result")
+        var preflight = dict
+        preflight["ProgramArguments"] = [executable.path, "__service-preflight", result.path, "--config", configURL.path]
+        preflight.removeValue(forKey: "StartCalendarInterval")
+        preflight["RunAtLoad"] = true
+        try controller.unloadForReplacement()
+        do {
+            try writePlist(preflight)
+            try runBootstrap(["bootstrap", controller.domain, plistURL.path])
+            print("Waiting for Photos permission and Azure verification. Approve access if macOS asks.")
+            fflush(stdout)
+            let deadline = Date().addingTimeInterval(300)
+            while !FileManager.default.fileExists(atPath: result.path) && Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.2)
+            }
+            guard let data = try? Data(contentsOf: result), let response = String(data: data, encoding: .utf8) else {
+                throw BackupError.permission("service preflight timed out; check Photos permission and try again")
+            }
+            guard response == "ok" else { throw BackupError.permission("service preflight failed: \(response)") }
+            try controller.unloadForReplacement()
+            try writePlist(dict)
+            try runBootstrap(["bootstrap", controller.domain, plistURL.path])
+            guard controller.isLoaded else { throw BackupError.storage("LaunchAgent bootstrap returned but the job is not loaded") }
+        } catch {
+            try controller.unloadForReplacement()
+            if let previous {
+                try previous.write(to: plistURL, options: .atomic)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: plistURL.path)
+                if wasLoaded { try runBootstrap(["bootstrap", controller.domain, plistURL.path]) }
+            } else {
+                try? FileManager.default.removeItem(at: plistURL)
+            }
+            throw error
+        }
         if !FileManager.default.fileExists(atPath: logURL.path + ".launchd") {
             _ = FileManager.default.createFile(atPath: logURL.path + ".launchd", contents: Data(), attributes: [.posixPermissions: 0o600])
         }
-        try runBootstrap(["bootstrap", "\(controller.domain)", plistURL.path])
-        guard controller.isLoaded else { throw BackupError.storage("LaunchAgent bootstrap returned but the job is not loaded") }
+    }
+    private func writePlist(_ dict: [String: Any]) throws {
+        let data = try PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)
+        try data.write(to: plistURL, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: plistURL.path)
     }
     private func runBootstrap(_ args: [String]) throws {
         guard PhotosBackupCommand.runLaunchctl(args) == 0 else { throw BackupError.storage("launchctl bootstrap failed") }
