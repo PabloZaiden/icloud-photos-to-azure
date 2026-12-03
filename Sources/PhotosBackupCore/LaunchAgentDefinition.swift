@@ -2,12 +2,12 @@ import Foundation
 import Darwin
 
 public enum LaunchAgentDefinition {
-    public static func propertyList(label: String, executable: URL, config: URL, hour: Int, log: URL) throws -> [String: Any] {
+    public static func propertyList(label: String, executable: URL, config: URL, hour: Int, log: URL, runAtLoad: Bool = false) throws -> [String: Any] {
         guard (0...23).contains(hour), executable.path.hasPrefix("/"), config.path.hasPrefix("/"), log.path.hasPrefix("/") else {
             throw BackupError.invalidArgument("LaunchAgent paths must be absolute and hour must be 0 through 23")
         }
         return ["Label": label, "ProgramArguments": [executable.path, "sync", "--config", config.path],
-                "StartCalendarInterval": ["Hour": hour, "Minute": 0], "RunAtLoad": false, "KeepAlive": false,
+                "StartCalendarInterval": ["Hour": hour, "Minute": 0], "RunAtLoad": runAtLoad, "KeepAlive": false,
                 "LimitLoadToSessionType": "Aqua",
                 "EnvironmentVariables": ["PHOTOS_BACKUP_LAUNCH_AGENT": "1"],
                 "StandardOutPath": log.path + ".launchd", "StandardErrorPath": log.path + ".launchd"]

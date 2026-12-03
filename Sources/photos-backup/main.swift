@@ -150,6 +150,7 @@ struct PhotosBackupCommand {
             try preflightLaunchAgentDirectory()
             let manager = LaunchAgent(config: config, configURL: args.configURL,
                                       executable: currentExecutableURL(),
+                                      runAtLoad: args.runAtLoad,
                                       controller: controller)
             try manager.install()
             print("LaunchAgent installed and loaded for the current user. It runs daily at hour \(config.dailyHour) in the Mac's local time zone.")
@@ -216,7 +217,8 @@ struct PhotosBackupCommand {
     photo-backup authorize
     photo-backup doctor [--config PATH]
     photo-backup sync [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--dry-run] [--config PATH]
-    photo-backup service install|uninstall|status [--config PATH]
+    photo-backup service install [--run-at-load] [--config PATH]
+    photo-backup service uninstall|status [--config PATH]
     """
 }
 
@@ -226,6 +228,7 @@ private struct Arguments {
     var from: String?
     var to: String?
     var dryRun = false
+    var runAtLoad = false
     var storageAccountName: String?
     var connectionStringPrompt = false
     var positionals: [String] = []
@@ -246,6 +249,7 @@ private struct Arguments {
                 guard index + 1 < values.count else { throw BackupError.invalidArgument("--to requires YYYY-MM-DD") }
                 to = values[index + 1]; index += 2
             case "--dry-run": dryRun = true; index += 1
+            case "--run-at-load": runAtLoad = true; index += 1
             case "--storage-account":
                 guard index + 1 < values.count, !values[index + 1].hasPrefix("--") else {
                     throw BackupError.invalidArgument("--storage-account requires an account name")
@@ -258,6 +262,9 @@ private struct Arguments {
             }
         }
         if self.command != "sync" && (from != nil || to != nil || dryRun) { throw BackupError.invalidArgument("date filters and --dry-run are valid only for sync") }
+        if runAtLoad && (self.command != "service" || positionals != ["install"]) {
+            throw BackupError.invalidArgument("--run-at-load is valid only for service install")
+        }
         if self.command == "sync" && !positionals.isEmpty { throw BackupError.invalidArgument("sync accepts no positional arguments") }
         if self.command == "config" {
             guard (storageAccountName != nil) != connectionStringPrompt else {
@@ -276,6 +283,7 @@ private struct LaunchAgent {
     let config: AppConfiguration
     let configURL: URL
     let executable: URL
+    let runAtLoad: Bool
     let controller: LaunchAgentController
     var label: String { controller.label }
     var plistURL: URL { controller.plistURL }
@@ -285,7 +293,7 @@ private struct LaunchAgent {
         let logURL = config.resolve(config.logPath)
         try FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let dict = try LaunchAgentDefinition.propertyList(label: label, executable: executable, config: configURL,
-                                                          hour: config.dailyHour, log: logURL)
+                                                          hour: config.dailyHour, log: logURL, runAtLoad: runAtLoad)
         let previous = try? Data(contentsOf: plistURL)
         let wasLoaded = controller.isLoaded
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("photos-backup-preflight-\(UUID().uuidString)", isDirectory: true)
